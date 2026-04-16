@@ -1,0 +1,922 @@
+{% extends 'base.html.twig' %}
+
+{% block title %}{{ conversation.title }}{% endblock %}
+
+{% block body %}
+    <div class="chat-page">
+        <header class="chat-header">
+            <div>
+                <a href="{{ path('app_conversation_index') }}" class="back-link">← Conversations</a>
+                <h1 class="chat-title">{{ conversation.title }}</h1>
+                <div class="chat-meta">
+                    <span>Model: {{ conversation.model ? conversation.model.label : '—' }}</span>
+                    <span>Status: <strong id="conversation-status">{{ conversation.status.value }}</strong></span>
+                </div>
+            </div>
+        </header>
+
+        {% for message in app.flashes('error') %}
+            <div class="flash flash--error">{{ message }}</div>
+        {% endfor %}
+        {% for message in app.flashes('success') %}
+            <div class="flash flash--success">{{ message }}</div>
+        {% endfor %}
+
+        <main class="chat-layout">
+            <section class="chat-shell">
+                <div
+                    id="chat-messages"
+                    class="chat-messages"
+                    data-status-url="{{ path('app_conversation_status', {id: conversation.id}) }}"
+                >
+                    {% for exchangeRequest in conversation.exchangeRequests %}
+                        <div class="message-block message-block--user">
+                            <div class="message-row message-row--user">
+                                <div class="message-bubble message-bubble--user">
+                                    <div
+                                        class="message-text annotatable-text"
+                                        data-exchange-request-id="{{ exchangeRequest.id }}"
+                                        data-target-type="PROMPT"
+                                        data-raw-text="{{ exchangeRequest.prompt }}"
+                                    >
+                                        {{ exchangeRequest.prompt|nl2br }}
+                                    </div>
+
+                                    <div class="message-time">
+                                        {{ exchangeRequest.createdAt|date('Y-m-d H:i:s') }}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {% set promptAnnotations = exchangeRequest.annotations|filter(annotation => annotation.targetType.value == 'PROMPT') %}
+                            {% if promptAnnotations is not empty %}
+                                <div class="annotation-list annotation-list--user">
+                                    {% for annotation in promptAnnotations %}
+                                        <div class="annotation-card">
+                                            <div class="annotation-card__selection">“{{ annotation.selectedText }}”</div>
+                                            <div class="annotation-card__comment">{{ annotation.comment }}</div>
+
+                                            <div class="annotation-card__footer">
+                                                <div class="annotation-card__meta">
+                                                    {{ annotation.createdAt|date('Y-m-d H:i:s') }}
+                                                </div>
+
+                                                <form
+                                                    method="post"
+                                                    action="{{ path('app_annotation_delete', {id: annotation.id}) }}"
+                                                    onsubmit="return confirm('Are you sure you want to delete this annotation?');"
+                                                >
+                                                    <input
+                                                        type="hidden"
+                                                        name="_token"
+                                                        value="{{ csrf_token('delete_annotation_' ~ annotation.id) }}"
+                                                    >
+                                                    <button type="submit" class="annotation-delete-button">
+                                                        Delete
+                                                    </button>
+                                                </form>
+                                            </div>
+                                        </div>
+                                    {% endfor %}
+                                </div>
+                            {% endif %}
+                        </div>
+
+                        <div class="message-block message-block--assistant">
+                            <div class="message-row message-row--assistant">
+                                <div class="message-bubble message-bubble--assistant">
+                                    <div
+                                        class="message-text assistant-response annotatable-text"
+                                        data-exchange-request-id="{{ exchangeRequest.id }}"
+                                        data-target-type="RESPONSE"
+                                        data-raw-text="{{ exchangeRequest.response ?? '' }}"
+                                    >
+                                        {% if exchangeRequest.response %}
+                                            {{ exchangeRequest.response|nl2br }}
+                                        {% else %}
+                                            <span class="typing-placeholder">Waiting for answer...</span>
+                                        {% endif %}
+                                    </div>
+
+                                    <div class="message-time assistant-meta">
+                                        {% if exchangeRequest.answeredAt %}
+                                            {{ exchangeRequest.answeredAt|date('Y-m-d H:i:s') }}
+                                            {% if exchangeRequest.generationTimeSeconds is not null %}
+                                                • {{ exchangeRequest.generationTimeSeconds }} s
+                                            {% endif %}
+                                        {% else %}
+                                            pending
+                                        {% endif %}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {% set responseAnnotations = exchangeRequest.annotations|filter(annotation => annotation.targetType.value == 'RESPONSE') %}
+                            {% if responseAnnotations is not empty %}
+                                <div class="annotation-list annotation-list--assistant">
+                                    {% for annotation in responseAnnotations %}
+                                        <div class="annotation-card">
+                                            <div class="annotation-card__selection">“{{ annotation.selectedText }}”</div>
+                                            <div class="annotation-card__comment">{{ annotation.comment }}</div>
+
+                                            <div class="annotation-card__footer">
+                                                <div class="annotation-card__meta">
+                                                    {{ annotation.createdAt|date('Y-m-d H:i:s') }}
+                                                </div>
+
+                                                <form
+                                                    method="post"
+                                                    action="{{ path('app_annotation_delete', {id: annotation.id}) }}"
+                                                    onsubmit="return confirm('Are you sure you want to delete this annotation?');"
+                                                >
+                                                    <input
+                                                        type="hidden"
+                                                        name="_token"
+                                                        value="{{ csrf_token('delete_annotation_' ~ annotation.id) }}"
+                                                    >
+                                                    <button type="submit" class="annotation-delete-button">
+                                                        Delete
+                                                    </button>
+                                                </form>
+                                            </div>
+                                        </div>
+                                    {% endfor %}
+                                </div>
+                            {% endif %}
+                        </div>
+                    {% else %}
+                        <div class="empty-chat">
+                            No message yet.
+                        </div>
+                    {% endfor %}
+                </div>
+            </section>
+
+            <section
+                id="continue-chat-panel"
+                class="composer-shell {% if conversation.status.value != 'ANSWERED' %}composer-shell--hidden{% endif %}"
+            >
+                <div class="composer-card">
+                    <h2 class="composer-title">Continue the conversation</h2>
+
+                    {{ form_start(continueForm) }}
+                    <div class="composer-form">
+                        <div class="composer-field">
+                            {{ form_widget(continueForm.prompt, { attr: { class: 'composer-textarea' } }) }}
+                            {{ form_errors(continueForm.prompt) }}
+                        </div>
+
+                        <div class="composer-actions">
+                            {{ form_widget(continueForm.save, { attr: { class: 'send-button' } }) }}
+                        </div>
+                    </div>
+                    {{ form_end(continueForm) }}
+                </div>
+            </section>
+
+            <section
+                id="waiting-panel"
+                class="waiting-panel {% if conversation.status.value == 'ANSWERED' %}waiting-panel--hidden{% endif %}"
+            >
+                <div class="waiting-card">
+                    Waiting for Ollama answer...
+                </div>
+            </section>
+        </main>
+
+        <div id="annotation-popover" class="annotation-popover annotation-popover--hidden">
+            <button type="button" id="annotation-open-button" class="annotation-open-button">
+                Annotate selection
+            </button>
+        </div>
+
+        <div id="annotation-modal" class="annotation-modal annotation-modal--hidden">
+            <div class="annotation-modal__backdrop"></div>
+
+            <div class="annotation-modal__dialog">
+                <h2 class="annotation-modal__title">Add annotation</h2>
+
+                <div class="annotation-modal__selected">
+                    <strong>Selected text</strong>
+                    <div id="annotation-selected-text" class="annotation-modal__selected-text"></div>
+                </div>
+
+                <div class="annotation-modal__field">
+                    <label for="annotation-comment">Comment</label>
+                    <textarea id="annotation-comment" class="annotation-modal__textarea" rows="5"></textarea>
+                </div>
+
+                <div id="annotation-error" class="annotation-modal__error"></div>
+
+                <div class="annotation-modal__actions">
+                    <button type="button" id="annotation-cancel-button" class="annotation-cancel-button">Cancel</button>
+                    <button
+                        type="button"
+                        id="annotation-save-button"
+                        class="annotation-save-button"
+                        data-url-template="{{ path('app_annotation_create', {id: 0}) }}"
+                    >
+                        Save annotation
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <style>
+        html,
+        body {
+            height: 100%;
+            margin: 0;
+        }
+
+        .chat-page {
+            max-width: 900px;
+            height: 100vh;
+            margin: 0 auto;
+            padding: 24px 16px 20px;
+            font-family: Arial, sans-serif;
+            background: #f5f5f7;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .chat-header {
+            flex: 0 0 auto;
+            margin-bottom: 16px;
+        }
+
+        .back-link {
+            display: inline-block;
+            margin-bottom: 10px;
+            color: #2d6cdf;
+            text-decoration: none;
+            font-weight: 600;
+        }
+
+        .chat-title {
+            margin: 0;
+            font-size: 1.8rem;
+        }
+
+        .chat-meta {
+            margin-top: 8px;
+            display: flex;
+            gap: 16px;
+            flex-wrap: wrap;
+            color: #666;
+            font-size: 0.95rem;
+        }
+
+        .flash {
+            flex: 0 0 auto;
+            margin-bottom: 16px;
+            padding: 14px 16px;
+            border-radius: 10px;
+            font-weight: 600;
+        }
+
+        .flash--error {
+            background: #fdecea;
+            color: #b42318;
+            border: 1px solid #f5c2c0;
+        }
+
+        .chat-layout {
+            min-height: 0;
+            flex: 1 1 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            overflow: hidden;
+        }
+
+        .chat-shell {
+            min-height: 0;
+            flex: 1 1 auto;
+            border-radius: 24px;
+            padding: 20px;
+            background: #e9ecf1;
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.6);
+            overflow: hidden;
+        }
+
+        .chat-messages {
+            height: 100%;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+            padding-right: 6px;
+            scroll-behavior: smooth;
+        }
+
+        .message-block {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .message-row {
+            display: flex;
+        }
+
+        .message-row--user {
+            justify-content: flex-end;
+        }
+
+        .message-row--assistant {
+            justify-content: flex-start;
+        }
+
+        .message-bubble {
+            max-width: 72%;
+            padding: 12px 14px 8px;
+            border-radius: 22px;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+        }
+
+        .message-bubble--user {
+            background: #0a84ff;
+            color: white;
+            border-bottom-right-radius: 8px;
+        }
+
+        .message-bubble--assistant {
+            background: #ffffff;
+            color: #222;
+            border-bottom-left-radius: 8px;
+        }
+
+        .message-text {
+            line-height: 1.45;
+            word-break: break-word;
+            user-select: text;
+        }
+
+        .message-time {
+            margin-top: 8px;
+            font-size: 0.75rem;
+            opacity: 0.7;
+            text-align: right;
+        }
+
+        .message-row--assistant .message-time {
+            text-align: left;
+        }
+
+        .typing-placeholder {
+            display: inline-block;
+            color: #666;
+            font-style: italic;
+        }
+
+        .empty-chat {
+            text-align: center;
+            color: #666;
+            padding: 30px 12px;
+        }
+
+        .annotation-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .annotation-list--user {
+            align-items: flex-end;
+        }
+
+        .annotation-list--assistant {
+            align-items: flex-start;
+        }
+
+        .annotation-card {
+            max-width: 72%;
+            background: #fff8d6;
+            border: 1px solid #f0de88;
+            border-radius: 12px;
+            padding: 10px 12px;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+        }
+
+        .annotation-card__selection {
+            font-weight: 700;
+            margin-bottom: 4px;
+        }
+
+        .annotation-card__comment {
+            color: #444;
+            white-space: pre-wrap;
+        }
+
+        .annotation-card__meta {
+            margin-top: 6px;
+            font-size: 0.75rem;
+            color: #777;
+        }
+
+        .composer-shell,
+        .waiting-panel {
+            flex: 0 0 auto;
+        }
+
+        .composer-shell--hidden,
+        .waiting-panel--hidden,
+        .annotation-popover--hidden,
+        .annotation-modal--hidden {
+            display: none;
+        }
+
+        .composer-card,
+        .waiting-card {
+            background: #ffffff;
+            border-radius: 20px;
+            padding: 18px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+        }
+
+        .composer-title {
+            margin: 0 0 14px;
+            font-size: 1.1rem;
+        }
+
+        .composer-form {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .composer-textarea {
+            width: 100%;
+            min-height: 110px;
+            padding: 12px 14px;
+            border: 1px solid #cfd4dc;
+            border-radius: 16px;
+            box-sizing: border-box;
+            font-size: 1rem;
+            resize: vertical;
+        }
+
+        .composer-actions {
+            display: flex;
+            justify-content: flex-end;
+        }
+
+        .send-button {
+            border: none;
+            background: #0a84ff;
+            color: #fff;
+            padding: 12px 18px;
+            border-radius: 999px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .waiting-card {
+            color: #555;
+            font-weight: 600;
+        }
+
+        .annotation-popover {
+            position: fixed;
+            z-index: 50;
+        }
+
+        .annotation-open-button {
+            border: none;
+            background: #111827;
+            color: #fff;
+            padding: 10px 14px;
+            border-radius: 999px;
+            font-weight: 700;
+            cursor: pointer;
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+        }
+
+        .annotation-modal {
+            position: fixed;
+            inset: 0;
+            z-index: 60;
+        }
+
+        .annotation-modal__backdrop {
+            position: absolute;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.35);
+        }
+
+        .annotation-modal__dialog {
+            position: relative;
+            max-width: 560px;
+            margin: 10vh auto 0;
+            background: #fff;
+            border-radius: 20px;
+            padding: 20px;
+            z-index: 1;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+        }
+
+        .annotation-modal__title {
+            margin-top: 0;
+        }
+
+        .annotation-modal__selected {
+            margin-bottom: 16px;
+        }
+
+        .annotation-modal__selected-text {
+            margin-top: 8px;
+            background: #f5f5f7;
+            border-radius: 10px;
+            padding: 10px 12px;
+            white-space: pre-wrap;
+        }
+
+        .annotation-modal__field label {
+            display: block;
+            font-weight: 700;
+            margin-bottom: 8px;
+        }
+
+        .annotation-modal__textarea {
+            width: 100%;
+            box-sizing: border-box;
+            border: 1px solid #cfd4dc;
+            border-radius: 12px;
+            padding: 12px;
+            resize: vertical;
+        }
+
+        .annotation-modal__error {
+            margin-top: 10px;
+            color: #b42318;
+            font-weight: 600;
+            min-height: 20px;
+        }
+
+        .annotation-modal__actions {
+            margin-top: 16px;
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+        }
+
+        .annotation-cancel-button,
+        .annotation-save-button {
+            border: none;
+            border-radius: 999px;
+            padding: 10px 16px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .annotation-cancel-button {
+            background: #e5e7eb;
+            color: #111827;
+        }
+
+        .annotation-save-button {
+            background: #0a84ff;
+            color: #fff;
+        }
+
+        ul {
+            margin: 8px 0 0;
+            padding-left: 20px;
+            color: #c0392b;
+        }
+
+        .flash--success {
+            background: #e7f7ed;
+            color: #1d7a3e;
+            border: 1px solid #b9e5c8;
+        }
+
+        .annotation-card__footer {
+            margin-top: 8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .annotation-delete-button {
+            border: none;
+            background: #c0392b;
+            color: #fff;
+            padding: 6px 10px;
+            border-radius: 999px;
+            font-size: 0.8rem;
+            font-weight: 700;
+            cursor: pointer;
+        }
+    </style>
+
+    <script>
+        (function () {
+            const chatMessages = document.getElementById('chat-messages');
+            const conversationStatus = document.getElementById('conversation-status');
+            const continueChatPanel = document.getElementById('continue-chat-panel');
+            const waitingPanel = document.getElementById('waiting-panel');
+            const annotationPopover = document.getElementById('annotation-popover');
+            const annotationOpenButton = document.getElementById('annotation-open-button');
+            const annotationModal = document.getElementById('annotation-modal');
+            const annotationSelectedText = document.getElementById('annotation-selected-text');
+            const annotationComment = document.getElementById('annotation-comment');
+            const annotationError = document.getElementById('annotation-error');
+            const annotationSaveButton = document.getElementById('annotation-save-button');
+            const annotationCancelButton = document.getElementById('annotation-cancel-button');
+            const annotationBackdrop = annotationModal ? annotationModal.querySelector('.annotation-modal__backdrop') : null;
+
+            if (!chatMessages) {
+                return;
+            }
+
+            const statusUrl = chatMessages.dataset.statusUrl;
+            let currentAnnotationSelection = null;
+
+            const escapeHtml = function (unsafeText) {
+                const div = document.createElement('div');
+                div.textContent = unsafeText;
+                return div.innerHTML;
+            };
+
+            const formatText = function (text) {
+                return escapeHtml(text).replace(/\n/g, '<br>');
+            };
+
+            const scrollMessagesToBottom = function () {
+                chatMessages.scrollTop = chatMessages.scrollHeight;
+            };
+
+            const updatePanels = function (conversationStatusValue) {
+                if (conversationStatusValue === 'ANSWERED') {
+                    continueChatPanel.classList.remove('composer-shell--hidden');
+                    waitingPanel.classList.add('waiting-panel--hidden');
+                } else {
+                    continueChatPanel.classList.add('composer-shell--hidden');
+                    waitingPanel.classList.remove('waiting-panel--hidden');
+                }
+            };
+
+            const updateLastAssistantMessage = function (payload) {
+                if (!payload.lastExchangeRequest || !payload.lastExchangeRequest.id) {
+                    return;
+                }
+
+                const responseContainer = document.querySelector(
+                    '[data-exchange-request-id="' + payload.lastExchangeRequest.id + '"][data-target-type="RESPONSE"]'
+                );
+
+                if (!responseContainer) {
+                    return;
+                }
+
+                let contentChanged = false;
+
+                if (
+                    payload.lastExchangeRequest.response
+                    && responseContainer.innerHTML !== formatText(payload.lastExchangeRequest.response)
+                ) {
+                    responseContainer.innerHTML = formatText(payload.lastExchangeRequest.response);
+                    responseContainer.dataset.rawText = payload.lastExchangeRequest.response;
+                    contentChanged = true;
+                }
+
+                const metaContainer = responseContainer.parentElement.querySelector('.assistant-meta');
+
+                if (metaContainer && payload.lastExchangeRequest.answeredAt) {
+                    let metaText = payload.lastExchangeRequest.answeredAt;
+
+                    if (payload.lastExchangeRequest.generationTimeSeconds !== null) {
+                        metaText += ' • ' + payload.lastExchangeRequest.generationTimeSeconds + ' s';
+                    }
+
+                    if (metaContainer.textContent !== metaText) {
+                        metaContainer.textContent = metaText;
+                        contentChanged = true;
+                    }
+                }
+
+                if (conversationStatus && payload.conversationStatus) {
+                    conversationStatus.textContent = payload.conversationStatus;
+                }
+
+                if (payload.conversationStatus) {
+                    updatePanels(payload.conversationStatus);
+                }
+
+                if (contentChanged) {
+                    scrollMessagesToBottom();
+                }
+            };
+
+            const poll = async function () {
+                try {
+                    const response = await fetch(statusUrl, {
+                        headers: {
+                            'X-Requested-With': 'XMLHttpRequest'
+                        }
+                    });
+
+                    if (!response.ok) {
+                        return;
+                    }
+
+                    const payload = await response.json();
+
+                    if (!payload.found) {
+                        return;
+                    }
+
+                    updateLastAssistantMessage(payload);
+                } catch (error) {
+                    console.error('Polling failed', error);
+                }
+            };
+
+            const hideAnnotationPopover = function () {
+                if (annotationPopover) {
+                    annotationPopover.classList.add('annotation-popover--hidden');
+                }
+            };
+
+            const showAnnotationPopover = function (x, y) {
+                if (!annotationPopover) {
+                    return;
+                }
+
+                annotationPopover.style.left = x + 'px';
+                annotationPopover.style.top = y + 'px';
+                annotationPopover.classList.remove('annotation-popover--hidden');
+            };
+
+            const openAnnotationModal = function () {
+                if (!currentAnnotationSelection || !annotationModal || !annotationSelectedText || !annotationComment || !annotationError) {
+                    return;
+                }
+
+                annotationSelectedText.textContent = currentAnnotationSelection.selectedText;
+                annotationComment.value = '';
+                annotationError.textContent = '';
+                annotationModal.classList.remove('annotation-modal--hidden');
+            };
+
+            const closeAnnotationModal = function () {
+                if (!annotationModal) {
+                    return;
+                }
+
+                annotationModal.classList.add('annotation-modal--hidden');
+            };
+
+            const getSelectionOffsets = function (container, selectedText) {
+                const rawText = container.dataset.rawText ?? '';
+                const startOffset = rawText.indexOf(selectedText);
+
+                if (startOffset === -1) {
+                    return null;
+                }
+
+                return {
+                    startOffset: startOffset,
+                    endOffset: startOffset + selectedText.length,
+                };
+            };
+
+            document.addEventListener('mouseup', function () {
+                const selection = window.getSelection();
+
+                if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+                    hideAnnotationPopover();
+                    return;
+                }
+
+                const range = selection.getRangeAt(0);
+                const selectedText = selection.toString().trim();
+
+                if (selectedText === '') {
+                    hideAnnotationPopover();
+                    return;
+                }
+
+                let container = range.commonAncestorContainer;
+
+                if (container.nodeType === Node.TEXT_NODE) {
+                    container = container.parentElement;
+                }
+
+                if (!(container instanceof HTMLElement)) {
+                    hideAnnotationPopover();
+                    return;
+                }
+
+                const annotatable = container.closest('.annotatable-text');
+
+                if (!(annotatable instanceof HTMLElement)) {
+                    hideAnnotationPopover();
+                    return;
+                }
+
+                const offsets = getSelectionOffsets(annotatable, selectedText);
+
+                if (!offsets) {
+                    hideAnnotationPopover();
+                    return;
+                }
+
+                currentAnnotationSelection = {
+                    exchangeRequestId: annotatable.dataset.exchangeRequestId,
+                    targetType: annotatable.dataset.targetType,
+                    selectedText: selectedText,
+                    startOffset: offsets.startOffset,
+                    endOffset: offsets.endOffset,
+                };
+
+                const rect = range.getBoundingClientRect();
+                showAnnotationPopover(rect.left, rect.top - 45);
+            });
+
+            document.addEventListener('scroll', function () {
+                hideAnnotationPopover();
+            }, true);
+
+            if (annotationOpenButton) {
+                annotationOpenButton.addEventListener('click', function () {
+                    hideAnnotationPopover();
+                    openAnnotationModal();
+                });
+            }
+
+            if (annotationCancelButton) {
+                annotationCancelButton.addEventListener('click', function () {
+                    closeAnnotationModal();
+                });
+            }
+
+            if (annotationBackdrop) {
+                annotationBackdrop.addEventListener('click', function () {
+                    closeAnnotationModal();
+                });
+            }
+
+            if (annotationSaveButton) {
+                annotationSaveButton.addEventListener('click', async function () {
+                    if (!currentAnnotationSelection || !annotationComment || !annotationError) {
+                        return;
+                    }
+
+                    annotationError.textContent = '';
+
+                    const comment = annotationComment.value.trim();
+
+                    if (comment === '') {
+                        annotationError.textContent = 'Please enter a comment.';
+                        return;
+                    }
+
+                    const urlTemplate = annotationSaveButton.dataset.urlTemplate ?? '';
+                    const url = urlTemplate.replace('/0/annotations', '/' + currentAnnotationSelection.exchangeRequestId + '/annotations');
+
+                    try {
+                        const response = await fetch(url, {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'X-Requested-With': 'XMLHttpRequest',
+                            },
+                            body: JSON.stringify({
+                                targetType: currentAnnotationSelection.targetType,
+                                selectedText: currentAnnotationSelection.selectedText,
+                                comment: comment,
+                                startOffset: currentAnnotationSelection.startOffset,
+                                endOffset: currentAnnotationSelection.endOffset,
+                            }),
+                        });
+
+                        const payload = await response.json();
+
+                        if (!response.ok || !payload.success) {
+                            annotationError.textContent = payload.error ?? 'Failed to save annotation.';
+                            return;
+                        }
+
+                        window.location.reload();
+                    } catch (error) {
+                        annotationError.textContent = 'Failed to save annotation.';
+                    }
+                });
+            }
+
+            window.addEventListener('load', function () {
+                scrollMessagesToBottom();
+            });
+
+            poll();
+            window.setInterval(poll, 3000);
+        }());
+    </script>
+{% endblock %}
